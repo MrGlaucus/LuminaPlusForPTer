@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronDown, CircleDollarSign } from "lucide-react";
@@ -28,13 +37,18 @@ import {
   HOME_ALL_REGION,
   resolveDefaultHomeGroup,
   sortHomeGroupOptions,
+  summarizeHomeOverview,
+  type HomeOverview,
 } from "@/utils/homeNodes";
 import { getDisplayRegionCode } from "@/utils/geo";
 import { useHomeSort } from "@/hooks/useHomeSort";
 import { useHomeNodeOrder } from "@/hooks/useHomeNodeOrder";
 import { useHomeFilterOrder } from "@/hooks/useHomeFilterOrder";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { HOME_SORT_NATURAL_DIRECTION } from "@/utils/homeSort";
+import {
+  HOME_SORT_NATURAL_DIRECTION,
+  sortFieldNeedsLiveSummaries,
+} from "@/utils/homeSort";
 import { useHourlyClock, useMinuteClock } from "@/hooks/useClock";
 import { MOBILE_VIEWPORT_QUERY } from "@/utils/mediaQuery";
 import { preloadAssetsPage } from "@/services/assetsPageLoader";
@@ -59,6 +73,10 @@ import { RenewalReminder } from "./RenewalReminder";
 import { canViewCosts, type NodeViewMode } from "@/utils/themeSettings";
 import type { RenewalReminderSource } from "@/utils/renewalReminder";
 
+const NodeMapBackground = lazy(() =>
+  import("./NodeMapBackground").then((module) => ({ default: module.NodeMapBackground })),
+);
+
 // 卡片视图网格密度；列表档由独立组件布局。
 const GRID_LAYOUT: Record<NodeViewMode, { className: string; minColumnWidth: number }> = {
   large: { className: "grid gap-4 xl:gap-5", minColumnWidth: 360 },
@@ -77,16 +95,6 @@ type IdleCapableWindow = Window & {
   requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
   cancelIdleCallback?: (handle: number) => void;
 };
-
-interface HomeOverview {
-  totalNodes: number;
-  onlineNodes: number;
-  offlineNodes: number;
-  trafficUp: number;
-  trafficDown: number;
-  netUp: number;
-  netDown: number;
-}
 
 function formatCompactBytes(value: number): string {
   const [amount, unit = "B"] = formatBytes(value).split(" ");
@@ -112,7 +120,8 @@ function HomeBrand({ siteName }: { siteName: string }) {
 }
 
 function HomeOverviewCards({
-  overview,
+  includeHidden,
+  hiddenUuids,
   costSummary,
   costLoading,
   showOverviewRatings,
@@ -132,11 +141,14 @@ function HomeOverviewCards({
   todayTrafficUuids,
   onOpenTodayTraffic,
   dense,
+  mapBackground,
 }: {
-  overview: HomeOverview;
+  includeHidden: boolean;
+  hiddenUuids: ReadonlySet<string>;
   costSummary: { monthlyCny: number } | null;
   costLoading: boolean;
   dense: boolean;
+  mapBackground: boolean;
   showOverviewRatings: boolean;
   showTrafficRating: boolean;
   showBandwidthRating: boolean;
@@ -154,6 +166,14 @@ function HomeOverviewCards({
   todayTrafficUuids: string[];
   onOpenTodayTraffic: (anchorRect: DOMRect) => void;
 }) {
+  // 仅总览卡自身订阅高频实时摘要，避免非网速排序时每次 2s 带宽 tick 触发整页 NodeGrid 重渲染。
+  const summaries = useHomeNodeSummaries();
+  const overview = useMemo<HomeOverview>(() => {
+    const visibleSummaries = summaries.filter(
+      (node) => (includeHidden || !node.hidden) && !hiddenUuids.has(node.uuid),
+    );
+    return summarizeHomeOverview(visibleSummaries);
+  }, [hiddenUuids, includeHidden, summaries]);
   const [trafficValue, trafficUnit] = formatBytes(
     overview.trafficUp + overview.trafficDown,
   ).split(" ");
@@ -178,7 +198,7 @@ function HomeOverviewCards({
   const trafficDetailLabel = `↑ ${formatBytes(overview.trafficUp)} · ↓ ${formatBytes(overview.trafficDown)}`;
   const trafficCompactLabel = `↑${formatCompactBytes(overview.trafficUp)} ↓${formatCompactBytes(overview.trafficDown)}`;
   const trafficRating =
-    showOverviewRatings && showTrafficRating
+    !mapBackground && showOverviewRatings && showTrafficRating
       ? getOverviewRating({
           kind: "traffic",
           value: overview.trafficUp + overview.trafficDown,
@@ -186,7 +206,7 @@ function HomeOverviewCards({
         })
       : null;
   const bandwidthRating =
-    showOverviewRatings && showBandwidthRating
+    !mapBackground && showOverviewRatings && showBandwidthRating
       ? getOverviewRating({
           kind: "bandwidth",
           value: overview.netUp,
@@ -194,7 +214,7 @@ function HomeOverviewCards({
         })
       : null;
   const assetRating =
-    showOverviewRatings && showAssetRating && costSummary
+    !mapBackground && showOverviewRatings && showAssetRating && costSummary
       ? getOverviewRating({
           kind: "asset",
           value: costSummary.monthlyCny,
@@ -256,7 +276,7 @@ function HomeOverviewCards({
 
   return (
     <section
-      className={`home-overview${dense ? " is-dense" : ""}`}
+      className={`home-overview${dense ? " is-dense" : ""}${mapBackground ? " is-map" : ""}`}
       data-card-count={cardCount}
       aria-label="首页总览"
     >
@@ -298,10 +318,12 @@ function HomeOverviewCards({
         <div className="overview-card-main">
           <p className="overview-card-value">{monthlyCostValue}</p>
         </div>
-        <div className="overview-card-footer">
-          <p className="overview-card-caption">实时汇率折算</p>
-          {renderRating(assetRating)}
-        </div>
+        {!mapBackground && (
+          <div className="overview-card-footer">
+            <p className="overview-card-caption">实时汇率折算</p>
+            {renderRating(assetRating)}
+          </div>
+        )}
       </article>
 
       {showTrafficCard && (
@@ -315,13 +337,15 @@ function HomeOverviewCards({
               <span className="overview-card-unit">{trafficUnit}</span>
             </p>
           </div>
-          <div className="overview-card-footer">
-            <p className="overview-card-sub" title={trafficDetailLabel}>
-              <span className="overview-card-sub-full">{trafficDetailLabel}</span>
-              <span className="overview-card-sub-compact">{trafficCompactLabel}</span>
-            </p>
-            {renderRating(trafficRating)}
-          </div>
+          {!mapBackground && (
+            <div className="overview-card-footer">
+              <p className="overview-card-sub" title={trafficDetailLabel}>
+                <span className="overview-card-sub-full">{trafficDetailLabel}</span>
+                <span className="overview-card-sub-compact">{trafficCompactLabel}</span>
+              </p>
+              {renderRating(trafficRating)}
+            </div>
+          )}
         </article>
       )}
 
@@ -360,9 +384,9 @@ function HomeOverviewCards({
               </p>
             </div>
           </div>
-          <div className="overview-card-footer">
-            {renderRating(todayTrafficRating)}
-          </div>
+          {!mapBackground && (
+            <div className="overview-card-footer">{renderRating(todayTrafficRating)}</div>
+          )}
         </article>
       )}
 
@@ -387,9 +411,9 @@ function HomeOverviewCards({
             </p>
           </div>
         </div>
-        <div className="overview-card-footer">
-          {renderRating(bandwidthRating)}
-        </div>
+        {!mapBackground && (
+          <div className="overview-card-footer">{renderRating(bandwidthRating)}</div>
+        )}
       </article>
     </section>
   );
@@ -397,7 +421,6 @@ function HomeOverviewCards({
 
 export function NodeGrid() {
   const now = useHourlyClock();
-  const nodes = useHomeNodeSummaries();
   const nodeOnlineSummaries = useNodeOnlineSummaries();
   const allMeta = useAllNodeMeta();
   const { hydrated: storeHydrated, nodeInfoError } = useNodeStoreStatus();
@@ -408,6 +431,7 @@ export function NodeGrid() {
   const { mode, device } = useViewMode();
   const sort = useHomeSort();
   const isMobileViewport = useMediaQuery(MOBILE_VIEWPORT_QUERY, true);
+  const mapBackgroundEnabled = themeSettings.enableMapBackground && !isMobileViewport;
   const {
     canReorder: canReorderFilters,
     reorder: reorderFilters,
@@ -428,6 +452,9 @@ export function NodeGrid() {
   const sortDirection = !costsVisible && configuredSortField === "price"
     ? HOME_SORT_NATURAL_DIRECTION.default
     : configuredSortDirection;
+  // 仅实时网速和累计流量排序需要订阅 2s 实时摘要，其余模式仅订阅低频在线态与元数据。
+  const needsLiveSummaries = sortFieldNeedsLiveSummaries(sortField);
+  const liveSummaries = useHomeNodeSummaries(needsLiveSummaries);
   const [selectedGroup, setSelectedGroup] = useState(HOME_ALL_GROUP);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const defaultGroupApplied = useRef(false);
@@ -438,30 +465,46 @@ export function NodeGrid() {
 
   // 摘要不含名称，先从完整 meta 解析主题隐藏列表，再统一过滤各类数据。
   const hiddenUuids = useHiddenNodeUuids();
-  const visibleNodes = useMemo(
-    () =>
-      nodes.filter(
-        (node) => (me?.logged_in === true || !node.hidden) && !hiddenUuids.has(node.uuid),
-      ),
-    [me?.logged_in, nodes, hiddenUuids],
-  );
+  const includeHidden = me?.logged_in === true;
   // 资产统计与卡片使用同一可见性规则，避免泄露隐藏节点信息。
   const visibleMeta = useMemo(
     () =>
       allMeta.filter(
-        (node) => (me?.logged_in === true || !node.hidden) && !hiddenUuids.has(node.uuid),
+        (node) => (includeHidden || !node.hidden) && !hiddenUuids.has(node.uuid),
       ),
-    [allMeta, me?.logged_in, hiddenUuids],
+    [allMeta, includeHidden, hiddenUuids],
   );
-  const renewalNodes = useMemo<RenewalReminderSource[]>(() => {
-    const onlineByUuid = new Map(
-      nodeOnlineSummaries.map((node) => [node.uuid, node.online]),
-    );
-    return visibleMeta.map((node) => ({
-      ...node,
-      online: onlineByUuid.get(node.uuid) ?? null,
+  const onlineByUuid = useMemo(
+    () => new Map(nodeOnlineSummaries.map((node) => [node.uuid, node.online] as const)),
+    [nodeOnlineSummaries],
+  );
+  const visibleNodes = useMemo(() => {
+    if (needsLiveSummaries) {
+      return liveSummaries.filter(
+        (node) => (includeHidden || !node.hidden) && !hiddenUuids.has(node.uuid),
+      );
+    }
+    return visibleMeta.map((meta) => ({
+      uuid: meta.uuid,
+      group: String(meta.group || "").trim(),
+      region: String(meta.region || "").trim(),
+      hidden: meta.hidden,
+      weight: meta.weight,
+      online: onlineByUuid.get(meta.uuid) ?? null,
+      trafficUp: 0,
+      trafficDown: 0,
+      netUp: 0,
+      netDown: 0,
     }));
-  }, [nodeOnlineSummaries, visibleMeta]);
+  }, [hiddenUuids, includeHidden, liveSummaries, needsLiveSummaries, onlineByUuid, visibleMeta]);
+  const renewalNodes = useMemo(
+    () =>
+      visibleMeta.map((node) => ({
+        ...node,
+        online: onlineByUuid.get(node.uuid) ?? null,
+      })),
+    [onlineByUuid, visibleMeta],
+  );
   const trafficUuids = useMemo(
     () => visibleMeta.map((node) => node.uuid),
     [visibleMeta],
@@ -478,32 +521,6 @@ export function NodeGrid() {
     for (const node of visibleMeta) map.set(node.uuid, node.name?.trim() || node.uuid);
     return map;
   }, [visibleMeta]);
-  const overview = useMemo<HomeOverview>(() => {
-    let onlineNodes = 0;
-    let offlineNodes = 0;
-    let trafficUp = 0;
-    let trafficDown = 0;
-    let netUp = 0;
-    let netDown = 0;
-    for (const node of visibleNodes) {
-      if (node.online === true) onlineNodes += 1;
-      else if (node.online === false) offlineNodes += 1;
-      trafficUp += node.trafficUp;
-      trafficDown += node.trafficDown;
-      netUp += node.netUp;
-      netDown += node.netDown;
-    }
-
-    return {
-      totalNodes: visibleNodes.length,
-      onlineNodes,
-      offlineNodes,
-      trafficUp,
-      trafficDown,
-      netUp,
-      netDown,
-    };
-  }, [visibleNodes]);
   const showHomeOverview = themeSettings.isReady && themeSettings.showHomeOverview;
   const showTrafficPopover = themeSettings.isReady && themeSettings.showTodayTrafficPopover;
   const hasNodes = visibleMeta.length > 0;
@@ -571,13 +588,21 @@ export function NodeGrid() {
     return map;
   }, [costSummary]);
   const costLoading = costNeeded && rateQuery.isLoading;
+  // 分组与地区筛选仅依赖元数据，不随 2s 实时带宽波动重算。
   const groupOptions = useMemo(
     () =>
       sortHomeGroupOptions(
-        getHomeGroupOptions(visibleNodes),
+        getHomeGroupOptions(visibleMeta),
         themeSettings.isReady ? themeSettings.homeGroupOrder : [],
       ),
-    [visibleNodes, themeSettings.homeGroupOrder, themeSettings.isReady],
+    [visibleMeta, themeSettings.homeGroupOrder, themeSettings.isReady],
+  );
+  const groupFilteredMeta = useMemo(
+    () =>
+      selectedGroup === HOME_ALL_GROUP
+        ? visibleMeta
+        : visibleMeta.filter((node) => getHomeGroupLabel(node.group) === selectedGroup),
+    [visibleMeta, selectedGroup],
   );
   // NodeGrid 每次进入首页都会重新挂载；等配置和节点列表就绪后只应用一次默认值。
   // 随后的手动 Tab 切换不会被实时节点刷新覆盖。
@@ -597,14 +622,14 @@ export function NodeGrid() {
   // 地区选项在分组筛选之后统计,让国旗计数反映当前分组内的分布。
   const regionOptions = useMemo(
     () => getHomeRegionOptions(
-      groupFilteredNodes,
+      groupFilteredMeta,
       themeSettings.isReady ? themeSettings.homeRegionOrder : [],
     ),
-    [groupFilteredNodes, themeSettings.homeRegionOrder, themeSettings.isReady],
+    [groupFilteredMeta, themeSettings.homeRegionOrder, themeSettings.isReady],
   );
   const availableRegions = useMemo(
-    () => getHomeRegionOptions(visibleNodes).map(({ code }) => code),
-    [visibleNodes],
+    () => getHomeRegionOptions(visibleMeta).map(({ code }) => code),
+    [visibleMeta],
   );
   const reorderGroups = useCallback((visibleOrder: string[]) => {
     reorderFilters({ field: "homeGroupOrder", visibleOrder, availableOrder: groupOptions });
@@ -765,30 +790,46 @@ export function NodeGrid() {
         </Link>
       )}
       <HomeBrand siteName={siteName} />
-      {showHomeOverview && (
-        <HomeOverviewCards
-          overview={overview}
-          dense={mode === "mini" || mode === "list"}
-          showDetailButton={showCostDetailButton}
-          showCosts={costsVisible}
-          renewalNodes={renewalNodes}
-          costSummary={costSummary}
-          costLoading={costLoading}
-          showOverviewRatings={themeSettings.showOverviewRatings}
-          showTrafficRating={themeSettings.showTrafficRating}
-          showBandwidthRating={themeSettings.showBandwidthRating}
-          showAssetRating={themeSettings.showAssetRating}
-          showTodayTrafficRating={themeSettings.showTodayTrafficRating}
-          trafficRatingLabels={themeSettings.trafficRatingLabels}
-          bandwidthRatingLabels={themeSettings.bandwidthRatingLabels}
-          assetRatingLabels={themeSettings.assetRatingLabels}
-          todayTrafficRatingLabels={themeSettings.todayTrafficRatingLabels}
-          showTodayTrafficCard={showTodayTrafficCard}
-          showTrafficCard={showTrafficCard}
-          todayTrafficUuids={trafficUuids}
-          onOpenTodayTraffic={openTodayTrafficDialog}
-        />
+      {mapBackgroundEnabled && (
+        <Suspense fallback={null}>
+          <NodeMapBackground nodes={renewalNodes} />
+        </Suspense>
       )}
+      <div
+        className={
+          mapBackgroundEnabled
+            ? `${isList ? "grid gap-3" : gridWrapClassName} home-map-header`
+            : undefined
+        }
+        style={mapBackgroundEnabled ? (isList ? controlsStyle : gridStyle) : undefined}
+      >
+        {showHomeOverview && (
+          <HomeOverviewCards
+            includeHidden={includeHidden}
+            hiddenUuids={hiddenUuids}
+            dense={mode === "mini" || mode === "list"}
+            mapBackground={mapBackgroundEnabled}
+            showDetailButton={showCostDetailButton}
+            showCosts={costsVisible}
+            renewalNodes={renewalNodes}
+            costSummary={costSummary}
+            costLoading={costLoading}
+            showOverviewRatings={themeSettings.showOverviewRatings}
+            showTrafficRating={themeSettings.showTrafficRating}
+            showBandwidthRating={themeSettings.showBandwidthRating}
+            showAssetRating={themeSettings.showAssetRating}
+            showTodayTrafficRating={themeSettings.showTodayTrafficRating}
+            trafficRatingLabels={themeSettings.trafficRatingLabels}
+            bandwidthRatingLabels={themeSettings.bandwidthRatingLabels}
+            assetRatingLabels={themeSettings.assetRatingLabels}
+            todayTrafficRatingLabels={themeSettings.todayTrafficRatingLabels}
+            showTodayTrafficCard={showTodayTrafficCard}
+            showTrafficCard={showTrafficCard}
+            todayTrafficUuids={trafficUuids}
+            onOpenTodayTraffic={openTodayTrafficDialog}
+          />
+        )}
+      </div>
       <TodayTrafficDialog
         open={todayTrafficDialogOpen}
         onClose={closeTodayTrafficDialog}

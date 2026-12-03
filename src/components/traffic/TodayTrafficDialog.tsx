@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { TRAFFIC_MOBILE_QUERY, TodayTrafficStatsContent } from "./TodayTrafficStats";
+import { MOBILE_VIEWPORT_QUERY } from "@/utils/mediaQuery";
+import { TodayTrafficStatsContent } from "./TodayTrafficStats";
 
 const VIEWPORT_MARGIN = 8;
 const ANCHOR_GAP = 8;
@@ -28,7 +29,7 @@ export function TodayTrafficDialog({
 }: TodayTrafficDialogProps) {
   const panelRef = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
-  const isMobileLayout = useMediaQuery(TRAFFIC_MOBILE_QUERY);
+  const isMobileLayout = useMediaQuery(MOBILE_VIEWPORT_QUERY);
 
   // 桌面端按锚点快照计算浮层位置:默认出现在入口下方、右缘对齐,放不下翻到上方,
   // 左右收敛在视口内;无锚点时居中。移动端贴底弹层位置完全由 CSS 决定,无需计算。

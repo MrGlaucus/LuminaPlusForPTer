@@ -32,6 +32,10 @@ import {
   type HomepageMultiPingNodeTaskIds,
   type HomepagePingTaskBindings,
 } from "@/utils/pingTasks";
+import {
+  normalizeNodeMerchantLinks,
+  type NodeMerchantLinks,
+} from "@/utils/merchantLinks";
 
 export type Appearance = "system" | "light" | "dark";
 export type NodeViewMode = "large" | "compact" | "mini" | "list";
@@ -98,12 +102,15 @@ export interface ResolvedThemeSettings {
   showTodayTrafficPopover: boolean;
   showTodayTrafficCard: boolean;
   showTrafficCard: boolean;
+  showMerchantLinks: boolean;
+  nodeMerchantLinks: NodeMerchantLinks;
   trafficResetDays: Record<string, number>;
   hiddenNodes: string[];
   costIgnoredNodes: string[];
   costPremiums: Record<string, CostPremiumEntry>;
   costRateApiUrl: string;
   enableBackgroundImage: boolean;
+  enableMapBackground: boolean;
   backgroundMediaType: BackgroundMediaType;
   backgroundImage: string;
   backgroundImageMobile: string;
@@ -163,12 +170,15 @@ export const DEFAULT_THEME_SETTINGS: ResolvedThemeSettings = {
   showTodayTrafficCard: true,
   // 默认关闭(需手动开启):累计流量与实时带宽在总览区并列,默认只保留带宽卡。
   showTrafficCard: false,
+  showMerchantLinks: false,
+  nodeMerchantLinks: {},
   trafficResetDays: {},
   hiddenNodes: [],
   costIgnoredNodes: [],
   costPremiums: {},
   costRateApiUrl: DEFAULT_COST_RATE_API_URL,
   enableBackgroundImage: true,
+  enableMapBackground: false,
   backgroundMediaType: "image",
   backgroundImage: "",
   backgroundImageMobile: "",
@@ -338,6 +348,9 @@ export function normalizeThemeSettings(
     showTodayTrafficCard: enabledUnlessFalse(settings?.showTodayTrafficCard),
     // 默认关闭(需手动开启):与连接数同理,总览卡只在显式启用时才显示。
     showTrafficCard: settings?.showTrafficCard === true,
+    // 默认关闭：只有站长显式开启后，卡片标题操作区才展示商家入口。
+    showMerchantLinks: settings?.showMerchantLinks === true,
+    nodeMerchantLinks: normalizeNodeMerchantLinks(settings?.nodeMerchantLinks),
     trafficResetDays: normalizeTrafficResetDays(settings?.trafficResetDays),
     hiddenNodes: normalizeNodeIdentityList(settings?.hiddenNodes),
     costIgnoredNodes: normalizeCostIgnoredNodes(settings?.costIgnoredNodes),
@@ -345,6 +358,7 @@ export function normalizeThemeSettings(
     costRateApiUrl: normalizeCostRateApiUrl(settings?.costRateApiUrl),
     // 默认开:让已配置背景图的存量站点升级后行为不变;关闭 = 保留 URL 但不加载背景图。
     enableBackgroundImage: enabledUnlessFalse(settings?.enableBackgroundImage),
+    enableMapBackground: settings?.enableMapBackground === true,
     backgroundMediaType: normalizeBackgroundMediaType(settings?.backgroundMediaType),
     backgroundImage: normalizeBackgroundUrl(settings?.backgroundImage),
     backgroundImageMobile: normalizeBackgroundUrl(settings?.backgroundImageMobile),
